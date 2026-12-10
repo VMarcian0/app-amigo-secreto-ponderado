@@ -15,12 +15,16 @@ import {
   getRound,
   listUsers,
   login,
+  createMagicLink,
+  getProfile,
+  loginWithMagicLink,
   markRevealed,
-  myAssignments,
+  myRounds,
   officialDraw,
-  resetPassword,
   setAdmin,
+  setRoundNotes,
   setRoundParticipants,
+  updateProfile,
   testDraw,
   ServiceError,
   type CreatedCredential,
@@ -75,43 +79,104 @@ describe("login e primeiro admin", () => {
 
   it("rejeita senha errada e usuário inexistente", async () => {
     const [joao] = await createUsers(db, ["João Silva"]);
+    await loginWithMagicLink(db, joao.token);
+    await changePassword(db, joao.id, "", "1234");
     expect(await login(db, "joao.silva", "errada", {})).toBeNull();
-    expect(await login(db, "ninguem", joao.password, {})).toBeNull();
-    expect(await login(db, "João.Silva", joao.password, {})).toMatchObject({ username: "joao.silva" });
+    expect(await login(db, "ninguem", "1234", {})).toBeNull();
+    expect(await login(db, "João.Silva", "1234", {})).toMatchObject({ username: "joao.silva" });
   });
 });
 
-describe("troca de senha obrigatória", () => {
-  it("novo usuário precisa trocar a senha; depois do troca o login usa a nova", async () => {
+/** Data relativa em dias. */
+const days = (n: number) => new Date(Date.now() + n * 24 * 60 * 60 * 1000);
+
+describe("link mágico", () => {
+  it("quem acabou de ser cadastrado não tem senha: só entra pelo link", async () => {
     const [joao] = await createUsers(db, ["João Silva"]);
-    const user = (await login(db, "joao.silva", joao.password, {}))!;
-    expect(user.mustChangePassword).toBe(true);
-
-    await expect(changePassword(db, user.id, "errada", "novaSenha1")).rejects.toThrow(ServiceError);
-    await expect(changePassword(db, user.id, joao.password, "123")).rejects.toThrow(/6 caracteres/);
-    await expect(changePassword(db, user.id, joao.password, joao.password)).rejects.toThrow(/diferente/);
-
-    const updated = await changePassword(db, user.id, joao.password, "novaSenha1");
-    expect(updated.mustChangePassword).toBe(false);
-    expect(await login(db, "joao.silva", joao.password, {})).toBeNull();
-    expect(await login(db, "joao.silva", "novaSenha1", {})).toMatchObject({ mustChangePassword: false });
+    expect(await login(db, "joao.silva", "", {})).toBeNull();
+    expect(await login(db, "joao.silva", joao.token, {})).toBeNull();
+    const [u] = await listUsers(db);
+    expect(u).toMatchObject({ hasPassword: false, linkStatus: "pending", mustChangePassword: true });
   });
 
-  it("reset de senha gera nova senha e volta a exigir troca", async () => {
+  it("o link funciona uma única vez", async () => {
     const [joao] = await createUsers(db, ["João Silva"]);
-    await changePassword(db, joao.id, joao.password, "novaSenha1");
-    const cred = await resetPassword(db, joao.id);
-    expect(cred.username).toBe("joao.silva");
-    expect(await login(db, "joao.silva", "novaSenha1", {})).toBeNull();
-    expect(await login(db, "joao.silva", cred.password, {})).toMatchObject({ mustChangePassword: true });
+    const user = await loginWithMagicLink(db, joao.token);
+    expect(user).toMatchObject({ username: "joao.silva", mustChangePassword: true });
+    expect(await loginWithMagicLink(db, joao.token)).toBeNull();
+    expect((await listUsers(db))[0].linkStatus).toBe("none");
+  });
+
+  it("link expirado não funciona e aparece como expirado", async () => {
+    const [joao] = await createUsers(db, ["João Silva"], days(-31));
+    expect((await listUsers(db))[0].linkStatus).toBe("expired");
+    expect(await loginWithMagicLink(db, joao.token)).toBeNull();
+    // Ainda valeria no dia 29.
+    const [maria] = await createUsers(db, ["Maria Souza"], days(-29));
+    expect(await loginWithMagicLink(db, maria.token)).not.toBeNull();
+  });
+
+  it("gerar um novo link invalida o anterior", async () => {
+    const [joao] = await createUsers(db, ["João Silva"]);
+    const novo = await createMagicLink(db, joao.id);
+    expect(novo.token).not.toBe(joao.token);
+    expect(novo.username).toBe("joao.silva");
+    expect(await loginWithMagicLink(db, joao.token)).toBeNull();
+    expect(await loginWithMagicLink(db, novo.token)).not.toBeNull();
+  });
+
+  it("recusa tokens inválidos", async () => {
+    await createUsers(db, ["João Silva"]);
+    expect(await loginWithMagicLink(db, "")).toBeNull();
+    expect(await loginWithMagicLink(db, "x".repeat(43))).toBeNull();
+    expect(await loginWithMagicLink(db, undefined as never)).toBeNull();
+  });
+
+  it("o token não fica guardado em texto no banco", async () => {
+    const [joao] = await createUsers(db, ["João Silva"]);
+    const raw = await db.collection("users").findOne({});
+    expect(JSON.stringify(raw)).not.toContain(joao.token);
+  });
+});
+
+describe("senha", () => {
+  it("primeiro acesso: cria senha simples sem informar senha atual, depois entra com ela", async () => {
+    const [joao] = await createUsers(db, ["João Silva"]);
+    const user = (await loginWithMagicLink(db, joao.token))!;
+    await expect(changePassword(db, user.id, "", "123")).rejects.toThrow(/4 caracteres/);
+    const updated = await changePassword(db, user.id, "", "1234");
+    expect(updated.mustChangePassword).toBe(false);
+    expect(await login(db, "joao.silva", "1234", {})).toMatchObject({ mustChangePassword: false });
+  });
+
+  it("troca normal exige a senha atual", async () => {
+    const [joao] = await createUsers(db, ["João Silva"]);
+    await loginWithMagicLink(db, joao.token);
+    await changePassword(db, joao.id, "", "1234");
+    await expect(changePassword(db, joao.id, "errada", "abcd")).rejects.toThrow(/atual/);
+    await changePassword(db, joao.id, "1234", "abcd");
+    expect(await login(db, "joao.silva", "abcd", {})).not.toBeNull();
+    expect(await login(db, "joao.silva", "1234", {})).toBeNull();
+  });
+
+  it("esqueceu a senha: novo link permite criar outra senha", async () => {
+    const [joao] = await createUsers(db, ["João Silva"]);
+    await loginWithMagicLink(db, joao.token);
+    await changePassword(db, joao.id, "", "1234");
+    const novo = await createMagicLink(db, joao.id);
+    expect((await listUsers(db))[0]).toMatchObject({ hasPassword: true, linkStatus: "pending" });
+    const user = (await loginWithMagicLink(db, novo.token))!;
+    expect(user.mustChangePassword).toBe(true);
+    await changePassword(db, joao.id, "", "nova");
+    expect(await login(db, "joao.silva", "nova", {})).not.toBeNull();
   });
 });
 
 describe("cadastro de usuários", () => {
-  it("gera usuários únicos e credenciais para copiar", async () => {
+  it("gera usuários únicos e links para copiar", async () => {
     const created: CreatedCredential[] = await createUsers(db, ["João Silva", "João da Silva", "", "Maria Souza"]);
     expect(created.map((c) => c.username)).toEqual(["joao.silva", "joao.silva2", "maria.souza"]);
-    for (const c of created) expect(c.password).toMatch(/^[a-z]+-\d{4}$/);
+    expect(new Set(created.map((c) => c.token)).size).toBe(3);
     const again = await createUsers(db, ["João Silva"]);
     expect(again[0].username).toBe("joao.silva3");
     expect(await listUsers(db)).toHaveLength(4);
@@ -121,6 +186,16 @@ describe("cadastro de usuários", () => {
     const admin = (await login(db, "admin.chefe", "inicial123", env))!;
     await expect(deleteUser(db, admin.id, admin.id)).rejects.toThrow(ServiceError);
     await expect(setAdmin(db, admin.id, admin.id, false)).rejects.toThrow(ServiceError);
+  });
+});
+
+describe("perfil", () => {
+  it("começa vazio, salva e valida", async () => {
+    const [joao] = await createUsers(db, ["João Silva"]);
+    expect(await getProfile(db, joao.id)).toEqual({ shirtSize: "", flipFlopSize: "", shoeSize: "", notes: "" });
+    await updateProfile(db, joao.id, { shirtSize: "g", flipFlopSize: "41/42", shoeSize: "42", notes: "Café e vinho" });
+    expect(await getProfile(db, joao.id)).toEqual({ shirtSize: "G", flipFlopSize: "41/42", shoeSize: "42", notes: "Café e vinho" });
+    await expect(updateProfile(db, joao.id, { shirtSize: "XXXXL" })).rejects.toThrow(ServiceError);
   });
 });
 
@@ -143,7 +218,12 @@ describe("rodadas e sorteio", () => {
     expect(after.status).toBe("draft");
     // Participantes não veem sorteios de teste.
     const users = await listUsers(db);
-    for (const u of users) expect(await myAssignments(db, u.id)).toEqual([]);
+    for (const u of users) {
+      const list = await myRounds(db, u.id);
+      expect(list).toHaveLength(1);
+      expect(list[0].status).toBe("draft");
+      expect(list[0].receiver).toBeUndefined();
+    }
   });
 
   it("sorteio oficial: cada um vê quem tirou, regras respeitadas e só pode ser feito uma vez", async () => {
@@ -159,9 +239,9 @@ describe("rodadas e sorteio", () => {
     const nameToId = new Map(users.map((u) => [u.displayName, u.id]));
     const pairs = [];
     for (const u of users) {
-      const list = await myAssignments(db, u.id);
+      const list = await myRounds(db, u.id);
       expect(list).toHaveLength(1);
-      pairs.push({ giverId: u.id, receiverId: nameToId.get(list[0].receiverName)! });
+      pairs.push({ giverId: u.id, receiverId: nameToId.get(list[0].receiver!.name)! });
     }
     const people = participants.map((p) => ({ id: p.userId, group: p.group }));
     expect(validateDraw(people, pairs)).toEqual([]);
@@ -183,7 +263,7 @@ describe("rodadas e sorteio", () => {
     const cancelled = await cancelOfficialDraw(db, round.id);
     expect(cancelled.status).toBe("draft");
     expect(cancelled.participants.every((p) => !p.revealed)).toBe(true);
-    expect(await myAssignments(db, ana)).toEqual([]);
+    expect((await myRounds(db, ana))[0].receiver).toBeUndefined();
     await expect(cancelOfficialDraw(db, round.id)).rejects.toThrow(ServiceError);
   });
 
@@ -213,5 +293,37 @@ describe("rodadas e sorteio", () => {
     const admin = (await createUsers(db, ["Chefe Admin"]))[0];
     await deleteUser(db, admin.id, byName.get("Nina Neves")!.id);
     expect((await getRound(db, round.id)).participants).toHaveLength(7);
+  });
+
+  it("quem tirou vê o perfil atualizado da pessoa sorteada", async () => {
+    const { round, byName } = await familyRound(family);
+    await officialDraw(db, round.id);
+    const ana = byName.get("Ana Alves")!.id;
+    const [mine] = await myRounds(db, ana);
+    const receiverId = byName.get(mine.receiver!.name)!.id;
+    expect(mine.receiver!.profile.shirtSize).toBe("");
+
+    await updateProfile(db, receiverId, { shirtSize: "M", shoeSize: "36", notes: "Livros" });
+    const [again] = await myRounds(db, ana);
+    expect(again.receiver!.profile).toMatchObject({ shirtSize: "M", shoeSize: "36", notes: "Livros" });
+  });
+
+  it("anotações da rodada: editáveis antes e depois do sorteio e visíveis só para participantes", async () => {
+    const { round, byName } = await familyRound(family);
+    const fora = (await createUsers(db, ["Fulano Fora"]))[0];
+    await setRoundNotes(db, round.id, "  Valor mínimo: R$ 50  ");
+    expect((await getRound(db, round.id)).notes).toBe("Valor mínimo: R$ 50");
+
+    await officialDraw(db, round.id);
+    const v = await setRoundNotes(db, round.id, "Valor mínimo: R$ 60\nTroca: 24/12");
+    expect(v.status).toBe("drawn");
+
+    const ana = byName.get("Ana Alves")!.id;
+    expect((await myRounds(db, ana))[0].notes).toBe("Valor mínimo: R$ 60\nTroca: 24/12");
+    expect(await myRounds(db, fora.id)).toEqual([]);
+
+    await setRoundNotes(db, round.id, "x".repeat(3000));
+    expect((await getRound(db, round.id)).notes).toHaveLength(2000);
+    await expect(setRoundNotes(db, round.id, 5 as never)).rejects.toThrow(ServiceError);
   });
 });

@@ -8,6 +8,8 @@ export async function middleware(req: NextRequest) {
   const go = (path: string) => NextResponse.redirect(new URL(path, req.url));
 
   if (pathname === "/login") return session ? go("/") : NextResponse.next();
+  // Link mágico: sempre acessível (pode ser outra pessoa no mesmo aparelho).
+  if (pathname === "/entrar") return NextResponse.next();
   if (!session) return go("/login");
   if (session.mustChangePassword && pathname !== "/trocar-senha") return go("/trocar-senha");
   if (pathname.startsWith("/admin") && !session.isAdmin) return go("/");

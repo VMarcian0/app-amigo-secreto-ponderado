@@ -1,4 +1,4 @@
-import { randomInt } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 
 /** Remove acentos, deixa minúsculo e mantém só letras e números. */
 export function normalizePart(value: string): string {
@@ -52,27 +52,26 @@ export function normalizeUsername(value: string): string {
     .toLowerCase();
 }
 
-const WORDS = [
-  "abacaxi", "banana", "caju", "estrela", "floco", "girafa", "jabuti", "laranja",
-  "manga", "neve", "panda", "pinheiro", "presente", "rena", "sino", "tigre",
-  "uva", "vela", "zebra", "trenzinho", "biscoito", "canela", "cometa", "gengibre",
-];
+/** Validade do link mágico de acesso. */
+export const MAGIC_LINK_DAYS = 30;
 
-/** Senha inicial fácil de ditar: palavra-1234. */
-export function generateInitialPassword(): string {
-  const word = WORDS[randomInt(WORDS.length)];
-  const digits = String(randomInt(10000)).padStart(4, "0");
-  return `${word}-${digits}`;
+/** Token do link mágico (vai na URL) e o hash que fica guardado no banco. */
+export function generateMagicToken(): { token: string; tokenHash: string } {
+  const token = randomBytes(32).toString("base64url");
+  return { token, tokenHash: hashMagicToken(token) };
 }
 
-export const MIN_PASSWORD_LENGTH = 6;
+export function hashMagicToken(token: string): string {
+  return createHash("sha256").update(token).digest("hex");
+}
 
-export function validateNewPassword(password: string, current?: string): string | null {
+export const MIN_PASSWORD_LENGTH = 4;
+
+/** Senha simples: só um tamanho mínimo. */
+export function validateNewPassword(password: unknown): string | null {
   if (typeof password !== "string" || password.length < MIN_PASSWORD_LENGTH)
     return `A senha precisa ter pelo menos ${MIN_PASSWORD_LENGTH} caracteres.`;
   if (password.length > 200) return "Senha longa demais.";
-  if (current !== undefined && password === current)
-    return "A nova senha precisa ser diferente da senha atual.";
   return null;
 }
 

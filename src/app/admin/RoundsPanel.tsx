@@ -17,6 +17,7 @@ interface Round {
   name: string;
   status: "draft" | "drawn";
   drawnAt?: string;
+  notes: string;
   participants: { userId: string; displayName: string; group: Group; revealed: boolean }[];
   problems: string[];
 }
@@ -38,6 +39,8 @@ export default function RoundsPanel() {
   const [groups, setGroups] = useState<Record<string, Group>>({});
   const [dirty, setDirty] = useState(false);
   const [test, setTest] = useState<TestResult | null>(null);
+  const [notes, setNotes] = useState("");
+  const [notesDirty, setNotesDirty] = useState(false);
 
   const selected = rounds.find((r) => r.id === selectedId);
 
@@ -60,6 +63,8 @@ export default function RoundsPanel() {
     setGroups(Object.fromEntries(selected.participants.map((p) => [p.userId, p.group])));
     setDirty(false);
     setTest(null);
+    setNotes(selected.notes ?? "");
+    setNotesDirty(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedId, selected?.status]);
 
@@ -107,6 +112,14 @@ export default function RoundsPanel() {
       await load();
       setDirty(false);
       setMessage("Participantes salvos.");
+    });
+
+  const saveNotes = () =>
+    run(async () => {
+      await fetchJson(`/api/admin/rounds/${selectedId}`, { method: "PATCH", body: { notes } });
+      await load();
+      setNotesDirty(false);
+      setMessage("Anotações salvas.");
     });
 
   const testDraw = () =>
@@ -183,6 +196,28 @@ export default function RoundsPanel() {
 
       {error && <p className="error">{error}</p>}
       {message && <p className="success">{message}</p>}
+
+      {selected && (
+        <div className="card">
+          <h2>Anotações da rodada</h2>
+          <p className="muted">
+            Todos os participantes desta rodada veem este texto. Pode editar a qualquer momento, mesmo depois do sorteio.
+          </p>
+          <textarea
+            value={notes}
+            maxLength={2000}
+            placeholder={"Valor mínimo: R$ 50\nValor máximo: R$ 100\nTroca dos presentes: 24/12, na casa da vó"}
+            onChange={(e) => {
+              setNotes(e.target.value);
+              setNotesDirty(true);
+            }}
+          />
+          <div className="row">
+            <button onClick={saveNotes} disabled={busy || !notesDirty}>Salvar anotações</button>
+            {notesDirty && <span className="muted">Alterações não salvas</span>}
+          </div>
+        </div>
+      )}
 
       {selected && selected.status === "draft" && (
         <>

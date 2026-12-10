@@ -21,13 +21,13 @@ Se a divisão não permite um sorteio (por exemplo, alguém sozinho no grupo A c
 
 ## Como funciona
 
-1. **Login** com `nome.sobrenome` e senha. No primeiro acesso a pessoa é obrigada a criar uma senha nova.
+1. **Primeiro acesso por link mágico**: cada pessoa recebe um link de uso único (vale 30 dias). Ao abrir e clicar em **Entrar**, ela cria uma senha simples (mínimo 4 caracteres) e preenche suas informações. Depois entra com `nome.sobrenome` e a senha. Esqueceu a senha? O admin gera um link novo.
 2. **Painel admin** (`/admin`):
-   - **Participantes**: cole um nome completo por linha. O sistema cria o usuário (`primeironome.ultimosobrenome`, sem acentos) e uma senha inicial (ex.: `tigre-4821`), e mostra um **texto pronto para copiar** e mandar no WhatsApp. Também dá para gerar nova senha, tornar admin ou excluir.
-   - **Rodadas**: crie a rodada (ex.: "Natal 2026"), escolha quem participa e em qual grupo (A, B ou Neutro).
+   - **Participantes**: cole um nome completo por linha. O sistema cria o usuário (`primeironome.ultimosobrenome`, sem acentos) e o link de acesso, e mostra um **texto pronto para copiar** e mandar no WhatsApp. Também dá para gerar um novo link, tornar admin ou excluir. A coluna Situação mostra quem ainda não acessou.
+   - **Rodadas**: crie a rodada (ex.: "Natal 2026"), escolha quem participa e em qual grupo (A, B ou Neutro) e escreva as **anotações da rodada** (valor mínimo, data, local...). As anotações podem ser editadas a qualquer momento e aparecem para todos os participantes.
    - **Sorteio de teste**: quantas vezes quiser. Mostra os pares para o admin conferir e **não salva nada**.
    - **Sorteio OFICIAL**: pede confirmação (digitar `SORTEAR`), salva e trava a rodada. Como o admin também participa, **o painel não mostra os pares oficiais**, só quem já viu o resultado. Dá para cancelar o oficial se alguém foi esquecido.
-3. Cada participante entra no site e clica em **Revelar** para ver quem tirou.
+3. Cada participante preenche **Minhas informações** (tamanho de camiseta, chinelo, tênis e gostos/sugestões de presente), entra no site e clica em **Revelar** para ver quem tirou, junto com as informações dessa pessoa e as anotações da rodada.
 
 ## Configuração
 
@@ -70,14 +70,16 @@ npm test
 ```
 
 - `tests/draw.test.ts`: algoritmo do sorteio, com milhares de sorteios aleatórios conferindo todas as regras e comparação com força bruta para todas as divisões de até 7 pessoas.
-- `tests/credentials.test.ts`: geração de usuários, senhas e texto para copiar.
-- `tests/service.test.ts`: login, troca de senha obrigatória, cadastro, rodadas, sorteio de teste e oficial, usando um MongoDB em memória (`mongodb-memory-server` baixa o binário do MongoDB na primeira execução).
+- `tests/credentials.test.ts`: geração de usuários, token do link mágico, regra de senha e texto para copiar.
+- `tests/profile.test.ts`: validação das informações pessoais.
+- `tests/service.test.ts`: link mágico (uso único, expiração, novo link), senha, perfil, anotações, cadastro, rodadas, sorteio de teste e oficial, usando um MongoDB em memória (`mongodb-memory-server` baixa o binário do MongoDB na primeira execução).
 
 ## Estrutura
 
 ```
 src/lib/draw.ts         algoritmo do sorteio (puro, sem banco)
-src/lib/credentials.ts  usuário nome.sobrenome, senha inicial, texto de cópia
+src/lib/credentials.ts  usuário nome.sobrenome, link mágico, regra de senha
+src/lib/profile.ts      informações pessoais (tamanhos e sugestões)
 src/lib/service.ts      regras de negócio com MongoDB
 src/lib/session.ts      sessão em cookie assinado (JWT)
 src/middleware.ts       protege as páginas (login / troca de senha / admin)

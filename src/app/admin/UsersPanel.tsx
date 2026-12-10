@@ -11,6 +11,19 @@ interface User {
   displayName: string;
   isAdmin: boolean;
   mustChangePassword: boolean;
+  hasPassword: boolean;
+  linkStatus: "none" | "pending" | "expired";
+  linkExpiresAt?: string;
+}
+
+function status(u: User): string {
+  if (u.linkStatus === "pending")
+    return u.hasPassword
+      ? `novo link enviado (vale até ${new Date(u.linkExpiresAt!).toLocaleDateString("pt-BR")})`
+      : `aguardando 1º acesso (link vale até ${new Date(u.linkExpiresAt!).toLocaleDateString("pt-BR")})`;
+  if (!u.hasPassword) return u.linkStatus === "expired" ? "link expirado — gere um novo" : "sem acesso — gere um link";
+  if (u.mustChangePassword) return "ainda não criou a própria senha";
+  return "ativo";
 }
 
 export default function UsersPanel({ onChange }: { onChange: () => void }) {
@@ -55,10 +68,10 @@ export default function UsersPanel({ onChange }: { onChange: () => void }) {
     });
   };
 
-  const reset = (u: User) => {
-    if (!confirm(`Gerar uma nova senha para ${u.displayName}? A senha atual deixa de funcionar.`)) return;
+  const newLink = (u: User) => {
+    if (!confirm(`Gerar um novo link de acesso para ${u.displayName}? O link anterior deixa de funcionar.`)) return;
     run(async () => {
-      const { credential } = await fetchJson(`/api/admin/users/${u.id}/reset-password`, { body: {} });
+      const { credential } = await fetchJson(`/api/admin/users/${u.id}/magic-link`, { body: {} });
       setCredentials((c) => [credential, ...c]);
     });
   };
@@ -85,7 +98,7 @@ export default function UsersPanel({ onChange }: { onChange: () => void }) {
           onChange={(e) => setText(e.target.value)}
         />
         <p className="muted">
-          O usuário será <code>primeironome.ultimosobrenome</code> (sem acentos) e uma senha inicial será gerada.
+          O usuário será <code>primeironome.ultimosobrenome</code> (sem acentos) e um link de acesso de uso único será gerado (vale 30 dias).
         </p>
         <button type="submit" disabled={busy || !text.trim()}>Cadastrar</button>
         {error && <p className="error">{error}</p>}
@@ -93,9 +106,9 @@ export default function UsersPanel({ onChange }: { onChange: () => void }) {
 
       {credentials.length > 0 && (
         <div className="card">
-          <h2>Logins gerados</h2>
+          <h2>Links de acesso gerados</h2>
           <p className="muted">
-            Copie e mande para cada pessoa. <strong>As senhas só aparecem agora</strong> — se perder, gere uma nova.
+            Copie e mande para cada pessoa no WhatsApp. <strong>Os links só aparecem agora</strong> — se perder, gere um novo.
           </p>
           <CopyBox text={allText} />
           <details className="mt">
@@ -131,10 +144,10 @@ export default function UsersPanel({ onChange }: { onChange: () => void }) {
                   {u.displayName} {u.isAdmin && <span className="tag N">admin</span>}
                 </td>
                 <td><code>{u.username}</code></td>
-                <td className="muted">{u.mustChangePassword ? "aguardando 1º acesso" : "ativo"}</td>
+                <td className="muted">{status(u)}</td>
                 <td>
                   <div className="row">
-                    <button className="secondary" disabled={busy} onClick={() => reset(u)}>Nova senha</button>
+                    <button className="secondary" disabled={busy} onClick={() => newLink(u)}>Gerar link de acesso</button>
                     <button className="secondary" disabled={busy} onClick={() => toggleAdmin(u)}>
                       {u.isAdmin ? "Tirar admin" : "Tornar admin"}
                     </button>

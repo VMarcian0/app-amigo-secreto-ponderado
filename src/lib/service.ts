@@ -15,13 +15,16 @@ import {
   type Rng,
 } from "./draw";
 import {
-  generateInitialPassword,
+  generateMagicToken,
+  hashMagicToken,
+  MAGIC_LINK_DAYS,
   normalizeUsername,
   parseFullName,
   uniqueUsername,
   validateNewPassword,
   type CredentialInfo,
 } from "./credentials";
+import { normalizeProfile, withDefaults, type Profile } from "./profile";
 import { randomInt } from "node:crypto";
 
 export class ServiceError extends Error {
@@ -36,10 +39,15 @@ export interface UserDoc {
   _id: ObjectId;
   username: string;
   displayName: string;
-  passwordHash: string;
+  /** null enquanto a pessoa não criou a senha (primeiro acesso pelo link). */
+  passwordHash: string | null;
   mustChangePassword: boolean;
   isAdmin: boolean;
   createdAt: Date;
+  /** sha256 do token do link mágico (o token em si nunca é guardado). */
+  magicTokenHash?: string | null;
+  magicTokenExpiresAt?: Date | null;
+  profile?: Partial<Profile>;
 }
 
 export interface RoundParticipant {
@@ -55,6 +63,7 @@ export interface RoundDoc {
   officialPairs?: Pair[];
   drawnAt?: Date;
   revealedBy: string[];
+  notes?: string;
   createdAt: Date;
 }
 
@@ -66,9 +75,18 @@ export interface PublicUser {
   mustChangePassword: boolean;
 }
 
+export interface AdminUser extends PublicUser {
+  hasPassword: boolean;
+  /** "pending" = link gerado e ainda válido; "expired" = link vencido sem uso. */
+  linkStatus: "none" | "pending" | "expired";
+  linkExpiresAt?: string;
+}
+
 export interface CreatedCredential extends CredentialInfo {
   id: string;
 }
+
+export const ROUND_NOTES_MAX = 2000;
 
 const BCRYPT_ROUNDS = 10;
 
@@ -79,7 +97,10 @@ const indexesReady = new WeakMap<Db, Promise<unknown>>();
 export function ensureIndexes(db: Db): Promise<unknown> {
   let p = indexesReady.get(db);
   if (!p) {
-    p = users(db).createIndex({ username: 1 }, { unique: true });
+    p = Promise.all([
+      users(db).createIndex({ username: 1 }, { unique: true }),
+      users(db).createIndex({ magicTokenHash: 1 }, { sparse: true }),
+    ]);
     indexesReady.set(db, p);
   }
   return p;
@@ -150,8 +171,40 @@ export async function login(
     return null;
   }
 
+  if (!user.passwordHash) return null; // ainda não criou senha: precisa do link
   const ok = await bcrypt.compare(password, user.passwordHash);
   return ok ? toPublicUser(user) : null;
+}
+
+function magicExpiry(now: Date): Date {
+  return new Date(now.getTime() + MAGIC_LINK_DAYS * 24 * 60 * 60 * 1000);
+}
+
+/**
+ * Entra pelo link mágico. O link vale uma única vez: é apagado na mesma
+ * operação atômica que o valida. Depois a pessoa precisa criar uma senha.
+ */
+export async function loginWithMagicLink(db: Db, token: string, now = new Date()): Promise<PublicUser | null> {
+  if (typeof token !== "string" || token.length < 20 || token.length > 200) return null;
+  const user = await users(db).findOneAndUpdate(
+    { magicTokenHash: hashMagicToken(token), magicTokenExpiresAt: { $gt: now } },
+    { $set: { magicTokenHash: null, magicTokenExpiresAt: null, mustChangePassword: true } },
+    { returnDocument: "after" },
+  );
+  return user ? toPublicUser(user) : null;
+}
+
+/** Gera um novo link de acesso (invalida o anterior). Serve também para "esqueci a senha". */
+export async function createMagicLink(db: Db, userId: string, now = new Date()): Promise<CreatedCredential> {
+  const _id = parseId(userId, "Usuário");
+  const { token, tokenHash } = generateMagicToken();
+  const user = await users(db).findOneAndUpdate(
+    { _id },
+    { $set: { magicTokenHash: tokenHash, magicTokenExpiresAt: magicExpiry(now) } },
+    { returnDocument: "after" },
+  );
+  if (!user) throw new ServiceError("Usuário não encontrado.", 404);
+  return { id: userId, displayName: user.displayName, username: user.username, token };
 }
 
 export async function getUser(db: Db, userId: string): Promise<PublicUser | null> {
@@ -169,9 +222,14 @@ export async function changePassword(
   const _id = parseId(userId, "Usuário");
   const user = await users(db).findOne({ _id });
   if (!user) throw new ServiceError("Usuário não encontrado.", 404);
-  if (typeof currentPassword !== "string" || !(await bcrypt.compare(currentPassword, user.passwordHash)))
-    throw new ServiceError("Senha atual incorreta.");
-  const problem = validateNewPassword(newPassword, currentPassword);
+  // No primeiro acesso (ou depois de entrar por um link novo) a pessoa já se
+  // identificou pelo link, então não pedimos a senha atual.
+  const firstAccess = user.mustChangePassword || !user.passwordHash;
+  if (!firstAccess) {
+    if (typeof currentPassword !== "string" || !(await bcrypt.compare(currentPassword, user.passwordHash!)))
+      throw new ServiceError("Senha atual incorreta.");
+  }
+  const problem = validateNewPassword(newPassword);
   if (problem) throw new ServiceError(problem);
   const passwordHash = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
   await users(db).updateOne({ _id }, { $set: { passwordHash, mustChangePassword: false } });
@@ -180,13 +238,21 @@ export async function changePassword(
 
 // ---------- Usuários (admin) ----------
 
-export async function listUsers(db: Db): Promise<PublicUser[]> {
+export async function listUsers(db: Db, now = new Date()): Promise<AdminUser[]> {
   const all = await users(db).find().sort({ displayName: 1 }).toArray();
-  return all.map(toPublicUser);
+  return all.map((u) => {
+    const pending = !!u.magicTokenHash && !!u.magicTokenExpiresAt;
+    return {
+      ...toPublicUser(u),
+      hasPassword: !!u.passwordHash,
+      linkStatus: !pending ? "none" : u.magicTokenExpiresAt! > now ? "pending" : "expired",
+      linkExpiresAt: pending ? u.magicTokenExpiresAt!.toISOString() : undefined,
+    };
+  });
 }
 
-/** Cadastra várias pessoas (um nome completo por item) e devolve as credenciais. */
-export async function createUsers(db: Db, fullNames: string[]): Promise<CreatedCredential[]> {
+/** Cadastra várias pessoas (um nome completo por item) e devolve os links de acesso. */
+export async function createUsers(db: Db, fullNames: string[], now = new Date()): Promise<CreatedCredential[]> {
   await ensureIndexes(db);
   const names = fullNames.map((n) => (typeof n === "string" ? n.trim() : "")).filter(Boolean);
   if (names.length === 0) throw new ServiceError("Informe pelo menos um nome.");
@@ -206,33 +272,23 @@ export async function createUsers(db: Db, fullNames: string[]): Promise<CreatedC
     }
     const username = uniqueUsername(parsed.username, existing);
     existing.push(username);
-    const password = generateInitialPassword();
+    const { token, tokenHash } = generateMagicToken();
     const doc: UserDoc = {
       _id: new ObjectId(),
       username,
       displayName: parsed.displayName,
-      passwordHash: await bcrypt.hash(password, BCRYPT_ROUNDS),
+      passwordHash: null,
       mustChangePassword: true,
       isAdmin: false,
-      createdAt: new Date(),
+      createdAt: now,
+      magicTokenHash: tokenHash,
+      magicTokenExpiresAt: magicExpiry(now),
     };
     docs.push(doc);
-    created.push({ id: doc._id.toHexString(), displayName: doc.displayName, username, password });
+    created.push({ id: doc._id.toHexString(), displayName: doc.displayName, username, token });
   }
   await users(db).insertMany(docs);
   return created;
-}
-
-export async function resetPassword(db: Db, userId: string): Promise<CreatedCredential> {
-  const _id = parseId(userId, "Usuário");
-  const user = await users(db).findOne({ _id });
-  if (!user) throw new ServiceError("Usuário não encontrado.", 404);
-  const password = generateInitialPassword();
-  await users(db).updateOne(
-    { _id },
-    { $set: { passwordHash: await bcrypt.hash(password, BCRYPT_ROUNDS), mustChangePassword: true } },
-  );
-  return { id: userId, displayName: user.displayName, username: user.username, password };
 }
 
 export async function setAdmin(db: Db, actorId: string, userId: string, isAdmin: boolean) {
@@ -260,6 +316,7 @@ export interface RoundView {
   status: "draft" | "drawn";
   createdAt: string;
   drawnAt?: string;
+  notes: string;
   participants: { userId: string; displayName: string; username: string; group: Group; revealed: boolean }[];
   problems: string[];
 }
@@ -277,6 +334,7 @@ function toRoundView(r: RoundDoc, names: Map<string, UserDoc>): RoundView {
     status: r.status,
     createdAt: r.createdAt.toISOString(),
     drawnAt: r.drawnAt?.toISOString(),
+    notes: r.notes ?? "",
     participants: r.participants.map((p) => ({
       userId: p.userId,
       displayName: names.get(p.userId)?.displayName ?? "(removido)",
@@ -302,6 +360,7 @@ export async function createRound(db: Db, name: string): Promise<RoundView> {
     status: "draft",
     participants: [],
     revealedBy: [],
+    notes: "",
     createdAt: new Date(),
   };
   await rounds(db).insertOne(doc);
@@ -357,6 +416,18 @@ export async function setRoundParticipants(
     throw new ServiceError("O sorteio oficial já foi feito; cancele-o para alterar os participantes.", 409);
   }
   return toRoundView(updated, names);
+}
+
+/** Anotações da rodada (valor do presente, data, local...). Editável a qualquer momento. */
+export async function setRoundNotes(db: Db, roundId: string, notes: string): Promise<RoundView> {
+  if (typeof notes !== "string") throw new ServiceError("Anotações inválidas.");
+  const updated = await rounds(db).findOneAndUpdate(
+    { _id: parseId(roundId, "Rodada") },
+    { $set: { notes: notes.trim().slice(0, ROUND_NOTES_MAX) } },
+    { returnDocument: "after" },
+  );
+  if (!updated) throw new ServiceError("Rodada não encontrada.", 404);
+  return toRoundView(updated, await nameMap(db));
 }
 
 export interface TestDrawResult {
@@ -417,31 +488,55 @@ export async function cancelOfficialDraw(db: Db, roundId: string): Promise<Round
 
 // ---------- Participante ----------
 
-export interface Assignment {
-  roundId: string;
-  roundName: string;
-  drawnAt?: string;
-  receiverName: string;
+export async function getProfile(db: Db, userId: string): Promise<Profile> {
+  const u = await users(db).findOne({ _id: parseId(userId, "Usuário") });
+  if (!u) throw new ServiceError("Usuário não encontrado.", 404);
+  return withDefaults(u.profile);
 }
 
-/** Quem a pessoa tirou em cada rodada oficial. Sorteios de teste nunca aparecem aqui. */
-export async function myAssignments(db: Db, userId: string): Promise<Assignment[]> {
+export async function updateProfile(db: Db, userId: string, input: unknown): Promise<Profile> {
+  let profile: Profile;
+  try {
+    profile = normalizeProfile(input);
+  } catch (e) {
+    throw new ServiceError((e as Error).message);
+  }
+  const res = await users(db).updateOne({ _id: parseId(userId, "Usuário") }, { $set: { profile } });
+  if (res.matchedCount === 0) throw new ServiceError("Usuário não encontrado.", 404);
+  return profile;
+}
+
+export interface MyRound {
+  roundId: string;
+  roundName: string;
+  status: "draft" | "drawn";
+  notes: string;
+  drawnAt?: string;
+  /** Só no sorteio oficial. Sorteios de teste nunca aparecem aqui. */
+  receiver?: { name: string; profile: Profile };
+}
+
+/** Rodadas de que a pessoa participa e, se já houve sorteio oficial, quem ela tirou. */
+export async function myRounds(db: Db, userId: string): Promise<MyRound[]> {
   const list = await rounds(db)
-    .find({ status: "drawn", "participants.userId": userId })
-    .sort({ drawnAt: -1 })
+    .find({ "participants.userId": userId })
+    .sort({ createdAt: -1 })
     .toArray();
   const names = await nameMap(db);
-  return list.flatMap((r) => {
-    const pair = r.officialPairs?.find((p) => p.giverId === userId);
-    if (!pair) return [];
-    return [
-      {
-        roundId: r._id.toHexString(),
-        roundName: r.name,
-        drawnAt: r.drawnAt?.toISOString(),
-        receiverName: names.get(pair.receiverId)?.displayName ?? "(removido)",
-      },
-    ];
+  return list.map((r) => {
+    const base: MyRound = {
+      roundId: r._id.toHexString(),
+      roundName: r.name,
+      status: r.status,
+      notes: r.notes ?? "",
+      drawnAt: r.drawnAt?.toISOString(),
+    };
+    const pair = r.status === "drawn" ? r.officialPairs?.find((p) => p.giverId === userId) : undefined;
+    if (pair) {
+      const receiver = names.get(pair.receiverId);
+      base.receiver = { name: receiver?.displayName ?? "(removido)", profile: withDefaults(receiver?.profile) };
+    }
+    return base;
   });
 }
 

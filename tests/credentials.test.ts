@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   credentialsText,
-  generateInitialPassword,
+  generateMagicToken,
+  hashMagicToken,
   normalizeUsername,
   parseFullName,
   uniqueUsername,
@@ -41,38 +42,43 @@ describe("normalizeUsername", () => {
   });
 });
 
-describe("generateInitialPassword", () => {
-  it("gera palavra-4dígitos e varia", () => {
-    const set = new Set<string>();
+describe("link mágico", () => {
+  it("gera tokens longos, diferentes, e guarda só o hash", () => {
+    const tokens = new Set<string>();
     for (let i = 0; i < 50; i++) {
-      const p = generateInitialPassword();
-      expect(p).toMatch(/^[a-z]+-\d{4}$/);
-      set.add(p);
+      const { token, tokenHash } = generateMagicToken();
+      expect(token).toMatch(/^[A-Za-z0-9_-]{40,}$/);
+      expect(tokenHash).toMatch(/^[0-9a-f]{64}$/);
+      expect(tokenHash).not.toContain(token);
+      expect(hashMagicToken(token)).toBe(tokenHash);
+      tokens.add(token);
     }
-    expect(set.size).toBeGreaterThan(40);
+    expect(tokens.size).toBe(50);
   });
 });
 
 describe("validateNewPassword", () => {
-  it("exige tamanho mínimo e senha diferente da atual", () => {
+  it("aceita senha simples com 4+ caracteres", () => {
+    expect(validateNewPassword("1234")).toBeNull();
+    expect(validateNewPassword("abcd")).toBeNull();
+  });
+  it("recusa senha curta ou inválida", () => {
     expect(validateNewPassword("123")).not.toBeNull();
-    expect(validateNewPassword("abacaxi-1234", "abacaxi-1234")).not.toBeNull();
-    expect(validateNewPassword("minhasenha", "abacaxi-1234")).toBeNull();
+    expect(validateNewPassword("")).not.toBeNull();
+    expect(validateNewPassword(undefined)).not.toBeNull();
+    expect(validateNewPassword("x".repeat(201))).not.toBeNull();
   });
 });
 
 describe("credentialsText", () => {
-  it("monta texto fácil de copiar", () => {
+  it("monta texto com o link de acesso e o usuário", () => {
     const text = credentialsText(
-      { displayName: "João da Silva", username: "joao.silva", password: "tigre-1234" },
-      "https://amigo.example.com",
+      { displayName: "João da Silva", username: "joao.silva", token: "abc_DEF-123" },
+      "https://amigo-secreto.vmarciano.com.br/",
     );
+    expect(text).toContain("Seu acesso: https://amigo-secreto.vmarciano.com.br/entrar?t=abc_DEF-123");
     expect(text).toContain("Usuário: joao.silva");
-    expect(text).toContain("Senha inicial: tigre-1234");
-    expect(text).toContain("Site: https://amigo.example.com");
+    expect(text).not.toMatch(/senha inicial/i);
     expect(text.split("\n")[0]).toContain("João da Silva");
-  });
-  it("omite o site quando não informado", () => {
-    expect(credentialsText({ displayName: "A", username: "a", password: "x" })).not.toContain("Site:");
   });
 });

@@ -9,7 +9,8 @@ export async function fetchJson<T = any>(url: string, init?: { method?: string; 
     cache: "no-store",
   });
   const data = await res.json().catch(() => ({}));
-  if (res.status === 401 && typeof window !== "undefined" && !url.includes("/auth/login")) {
+  // Sessão expirada: volta para o login. Rotas de autenticação mostram o próprio erro.
+  if (res.status === 401 && typeof window !== "undefined" && !url.startsWith("/api/auth/")) {
     window.location.href = "/login";
   }
   if (!res.ok) throw new Error(data.error || `Erro ${res.status}`);

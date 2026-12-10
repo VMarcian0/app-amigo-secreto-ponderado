@@ -71,3 +71,7 @@ td select { width: auto; }
 .groups div { border: 1px solid var(--border); border-radius: 8px; padding: 8px; }
 .groups ul { margin: 4px 0 0; padding-left: 18px; }
 @media (max-width: 600px) { .groups { grid-template-columns: 1fr; } }
+.pre { white-space: pre-wrap; margin: 4px 0; }
+.info { border-left: 3px solid var(--primary); padding: 4px 12px; margin: 0 0 12px; }
+.info p { margin: 4px 0; }
+.notes { background: #fbf6e9; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-top: 12px; }
