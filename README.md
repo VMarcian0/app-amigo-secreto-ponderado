@@ -23,11 +23,11 @@ Se a divisão não permite um sorteio (por exemplo, alguém sozinho no grupo A c
 
 1. **Primeiro acesso por link mágico**: cada pessoa recebe um link de uso único (vale 30 dias). Ao abrir e clicar em **Entrar**, ela cria uma senha simples (mínimo 4 caracteres) e preenche suas informações. Depois entra com `nome.sobrenome` e a senha. Esqueceu a senha? O admin gera um link novo.
 2. **Painel admin** (`/admin`):
-   - **Participantes**: cole um nome completo por linha. O sistema cria o usuário (`primeironome.ultimosobrenome`, sem acentos) e o link de acesso, e mostra um **texto pronto para copiar** e mandar no WhatsApp. Também dá para gerar um novo link, tornar admin ou excluir. A coluna Situação mostra quem ainda não acessou.
+   - **Participantes**: cole um nome completo por linha. O sistema cria o usuário (`primeironome.ultimosobrenome`, sem acentos) e o link de acesso, e mostra **um bloco por pessoa com botão Copiar**, com a mensagem pronta para mandar no WhatsApp. Também dá para gerar um novo link, tornar admin ou excluir. A coluna Situação mostra quem ainda não acessou.
    - **Rodadas**: crie a rodada (ex.: "Natal 2026"), escolha quem participa e em qual grupo (A, B ou Neutro) e escreva as **anotações da rodada** (valor mínimo, data, local...). As anotações podem ser editadas a qualquer momento e aparecem para todos os participantes.
    - **Sorteio de teste**: quantas vezes quiser. Mostra os pares para o admin conferir e **não salva nada**.
    - **Sorteio OFICIAL**: pede confirmação (digitar `SORTEAR`), salva e trava a rodada. Como o admin também participa, **o painel não mostra os pares oficiais**, só quem já viu o resultado. Dá para cancelar o oficial se alguém foi esquecido.
-3. Cada participante preenche **Minhas informações** (tamanho de camiseta, chinelo, tênis e gostos/sugestões de presente), entra no site e clica em **Revelar** para ver quem tirou, junto com as informações dessa pessoa e as anotações da rodada.
+3. Ao entrar, cada pessoa vai direto para a página da sua rodada (a mais recente com sorteio feito). Cada participante preenche **Minhas informações** (tamanho de camiseta, chinelo, tênis e gostos/sugestões de presente), entra no site e clica em **Revelar** para ver quem tirou, junto com as informações dessa pessoa e as anotações da rodada.
 
 ## Configuração
 

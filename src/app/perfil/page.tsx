@@ -2,7 +2,7 @@
 
 import { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { fetchJson, logout } from "@/lib/client";
+import { fetchJson, goToLanding, logout } from "@/lib/client";
 import { EMPTY_PROFILE, NOTES_MAX, SHIRT_SIZES, SHORT_FIELD_MAX, type Profile } from "@/lib/profile";
 
 function ProfileForm() {
@@ -30,7 +30,7 @@ function ProfileForm() {
     try {
       const d = await fetchJson("/api/me/profile", { method: "PUT", body: profile });
       setProfile(d.profile);
-      if (isNew) window.location.href = "/";
+      if (isNew) await goToLanding();
       else setSaved(true);
     } catch (err) {
       setError((err as Error).message);
@@ -74,7 +74,11 @@ function ProfileForm() {
       {saved && <p className="success">Informações salvas ✓</p>}
       <div className="row mt">
         <button type="submit" disabled={loading}>{loading ? "Salvando..." : isNew ? "Salvar e continuar" : "Salvar"}</button>
-        {isNew && <a href="/">Pular por enquanto</a>}
+        {isNew && (
+          <button type="button" className="link" onClick={() => goToLanding()}>
+            Pular por enquanto
+          </button>
+        )}
       </div>
     </form>
   );

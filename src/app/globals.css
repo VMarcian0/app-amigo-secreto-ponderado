@@ -75,3 +75,10 @@ td select { width: auto; }
 .info { border-left: 3px solid var(--primary); padding: 4px 12px; margin: 0 0 12px; }
 .info p { margin: 4px 0; }
 .notes { background: #fbf6e9; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-top: 12px; }
+.credential { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-top: 10px; }
+.credential.copied { border-color: var(--ok); background: #f1f8f3; }
+.credential-head { justify-content: space-between; }
+.credential pre {
+  white-space: pre-wrap; word-break: break-all; margin: 8px 0 0;
+  font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.85rem; color: var(--muted);
+}

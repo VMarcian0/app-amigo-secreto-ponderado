@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { fetchJson } from "@/lib/client";
+import { fetchJson, goToLanding } from "@/lib/client";
 
 export default function LoginPage() {
   const [username, setUsername] = useState("");
@@ -15,7 +15,8 @@ export default function LoginPage() {
     setLoading(true);
     try {
       const { user } = await fetchJson("/api/auth/login", { body: { username, password } });
-      window.location.href = user.mustChangePassword ? "/trocar-senha" : "/";
+      if (user.mustChangePassword) window.location.href = "/trocar-senha";
+      else await goToLanding();
     } catch (err) {
       setError((err as Error).message);
       setLoading(false);

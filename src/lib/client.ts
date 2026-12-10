@@ -1,5 +1,7 @@
 "use client";
 
+import { pickLandingPath } from "./landing";
+
 /** fetch + JSON com mensagem de erro em português. */
 export async function fetchJson<T = any>(url: string, init?: { method?: string; body?: unknown }): Promise<T> {
   const res = await fetch(url, {
@@ -20,4 +22,16 @@ export async function fetchJson<T = any>(url: string, init?: { method?: string; 
 export async function logout() {
   await fetch("/api/auth/logout", { method: "POST" });
   window.location.href = "/login";
+}
+
+/** Depois de entrar: vai para a rodada da pessoa (ou para a página inicial). */
+export async function goToLanding() {
+  let path = "/";
+  try {
+    const { rounds } = await fetchJson("/api/me/rounds");
+    path = pickLandingPath(rounds);
+  } catch {
+    // Em caso de erro, a página inicial lista tudo.
+  }
+  window.location.href = path;
 }

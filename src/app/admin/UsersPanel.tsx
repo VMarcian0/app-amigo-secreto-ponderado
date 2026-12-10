@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { fetchJson } from "@/lib/client";
-import { credentialsText, type CredentialInfo } from "@/lib/credentials-text";
-import CopyBox from "./CopyBox";
+import type { CredentialInfo } from "@/lib/credentials-text";
+import CredentialCard from "./CredentialCard";
 
 interface User {
   id: string;
@@ -84,8 +84,6 @@ export default function UsersPanel({ onChange }: { onChange: () => void }) {
   const toggleAdmin = (u: User) =>
     run(() => fetchJson(`/api/admin/users/${u.id}`, { method: "PATCH", body: { isAdmin: !u.isAdmin } }));
 
-  const allText = credentials.map((c) => credentialsText(c, siteUrl)).join("\n\n");
-
   return (
     <>
       <form className="card" onSubmit={create}>
@@ -108,18 +106,11 @@ export default function UsersPanel({ onChange }: { onChange: () => void }) {
         <div className="card">
           <h2>Links de acesso gerados</h2>
           <p className="muted">
-            Copie e mande para cada pessoa no WhatsApp. <strong>Os links só aparecem agora</strong> — se perder, gere um novo.
+            Copie a mensagem de cada pessoa e mande no WhatsApp. O bloco fica verde depois de copiado. <strong>Os links só aparecem agora</strong> — se perder, gere um novo.
           </p>
-          <CopyBox text={allText} />
-          <details className="mt">
-            <summary>Copiar individualmente</summary>
-            {credentials.map((c, i) => (
-              <div key={`${c.username}-${i}`} className="mt">
-                <strong>{c.displayName}</strong>
-                <CopyBox text={credentialsText(c, siteUrl)} />
-              </div>
-            ))}
-          </details>
+          {credentials.map((c) => (
+            <CredentialCard key={c.token} credential={c} siteUrl={siteUrl} />
+          ))}
           <div className="mt">
             <button className="secondary" onClick={() => setCredentials([])}>Limpar da tela</button>
           </div>

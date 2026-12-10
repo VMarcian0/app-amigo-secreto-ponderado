@@ -516,6 +516,22 @@ export interface MyRound {
   receiver?: { name: string; profile: Profile };
 }
 
+function toMyRound(r: RoundDoc, userId: string, names: Map<string, UserDoc>): MyRound {
+  const base: MyRound = {
+    roundId: r._id.toHexString(),
+    roundName: r.name,
+    status: r.status,
+    notes: r.notes ?? "",
+    drawnAt: r.drawnAt?.toISOString(),
+  };
+  const pair = r.status === "drawn" ? r.officialPairs?.find((p) => p.giverId === userId) : undefined;
+  if (pair) {
+    const receiver = names.get(pair.receiverId);
+    base.receiver = { name: receiver?.displayName ?? "(removido)", profile: withDefaults(receiver?.profile) };
+  }
+  return base;
+}
+
 /** Rodadas de que a pessoa participa e, se já houve sorteio oficial, quem ela tirou. */
 export async function myRounds(db: Db, userId: string): Promise<MyRound[]> {
   const list = await rounds(db)
@@ -523,21 +539,14 @@ export async function myRounds(db: Db, userId: string): Promise<MyRound[]> {
     .sort({ createdAt: -1 })
     .toArray();
   const names = await nameMap(db);
-  return list.map((r) => {
-    const base: MyRound = {
-      roundId: r._id.toHexString(),
-      roundName: r.name,
-      status: r.status,
-      notes: r.notes ?? "",
-      drawnAt: r.drawnAt?.toISOString(),
-    };
-    const pair = r.status === "drawn" ? r.officialPairs?.find((p) => p.giverId === userId) : undefined;
-    if (pair) {
-      const receiver = names.get(pair.receiverId);
-      base.receiver = { name: receiver?.displayName ?? "(removido)", profile: withDefaults(receiver?.profile) };
-    }
-    return base;
-  });
+  return list.map((r) => toMyRound(r, userId, names));
+}
+
+/** Uma rodada específica, só para quem participa dela. */
+export async function myRound(db: Db, userId: string, roundId: string): Promise<MyRound> {
+  const r = await rounds(db).findOne({ _id: parseId(roundId, "Rodada"), "participants.userId": userId });
+  if (!r) throw new ServiceError("Rodada não encontrada.", 404);
+  return toMyRound(r, userId, await nameMap(db));
 }
 
 export async function markRevealed(db: Db, userId: string, roundId: string): Promise<void> {

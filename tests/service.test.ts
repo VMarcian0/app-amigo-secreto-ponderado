@@ -19,6 +19,7 @@ import {
   getProfile,
   loginWithMagicLink,
   markRevealed,
+  myRound,
   myRounds,
   officialDraw,
   setAdmin,
@@ -325,5 +326,24 @@ describe("rodadas e sorteio", () => {
     await setRoundNotes(db, round.id, "x".repeat(3000));
     expect((await getRound(db, round.id)).notes).toHaveLength(2000);
     await expect(setRoundNotes(db, round.id, 5 as never)).rejects.toThrow(ServiceError);
+  });
+
+  it("página da rodada: só quem participa consegue abrir", async () => {
+    const { round, byName } = await familyRound(family);
+    const fora = (await createUsers(db, ["Fulano Fora"]))[0];
+    const ana = byName.get("Ana Alves")!.id;
+
+    const draft = await myRound(db, ana, round.id);
+    expect(draft).toMatchObject({ roundId: round.id, status: "draft" });
+    expect(draft.receiver).toBeUndefined();
+
+    await officialDraw(db, round.id);
+    const drawn = await myRound(db, ana, round.id);
+    expect(drawn.receiver?.name).toBeTruthy();
+    expect(drawn).toEqual((await myRounds(db, ana))[0]);
+
+    await expect(myRound(db, fora.id, round.id)).rejects.toMatchObject({ status: 404 });
+    await expect(myRound(db, ana, "invalido")).rejects.toMatchObject({ status: 404 });
+    await expect(myRound(db, ana, "000000000000000000000000")).rejects.toMatchObject({ status: 404 });
   });
 });
